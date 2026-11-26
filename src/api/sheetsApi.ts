@@ -1,90 +1,120 @@
-import { WEB_APP_URL, TOKEN } from '../config/constants';
+import * as SecureStore from 'expo-secure-store';
+import { getMeta } from '../db/database';
 import { Producto } from '../types';
 
-async function get(action: string): Promise<any> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
-    try {
-        const url = `${WEB_APP_URL}?action=${action}&token=${TOKEN}`;
-        const res = await fetch(url);
-        clearTimeout(timeout);
-        if (!res.ok) {
-            throw new Error(`Error del servidor: ${res.status}`);
-        }
-        const json = await res.json();
-        if (json.status !== 'ok') {
-            throw new Error(json.message || 'Error desconocido');
-        }
-        return json.data;
-    } catch (e: any) {
-        clearTimeout(timeout);
-        if (e.name === 'AbortError') {
-            throw new Error('Tiempo de espera agotado. Revisa tu conexión.');
-        }
-        if (e instanceof TypeError) {
-            throw new Error('Sin conexión. Revisa tu red e inténtalo de nuevo.');
-        }
-        throw e;
-    }
+const BACKEND_URL = 'http://192.168.1.129:3000';
+
+// --- Helpers de sesión ---
+
+export async function guardarToken(token: string): Promise<void> {
+  await SecureStore.setItemAsync('jwt_token', token);
 }
 
-async function post(payload: object): Promise<any> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
-    try {
-        const res = await fetch(WEB_APP_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ ...payload, token: TOKEN }),
-        });
-        clearTimeout(timeout);
-        if (!res.ok) {
-            throw new Error(`Error del servidor: ${res.status}`);
-        }
-        const json = await res.json();
-        if (json.status !== 'ok') {
-            throw new Error(json.message || 'Error desconocido');
-        }
-        return json;
-    } catch (e: any) {
-        clearTimeout(timeout);
-        if (e.name === 'AbortError') {
-            throw new Error('Tiempo de espera agotado. Revisa tu conexión.');
-        }
-        if (e instanceof TypeError) {
-            throw new Error('Sin conexión. Revisa tu red e inténtalo de nuevo.');
-        }
-        throw e;
-    }
+export async function obtenerToken(): Promise<string | null> {
+  return await SecureStore.getItemAsync('jwt_token');
 }
+
+export async function borrarToken(): Promise<void> {
+  await SecureStore.deleteItemAsync('jwt_token');
+}
+
+async function getSpreadsheetId(): Promise<string> {
+  const id = await getMeta('spreadsheet_id');
+  if (!id) throw new Error('No hay spreadsheet_id configurado');
+  return id;
+}
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const token = await obtenerToken();
+  if (!token) throw new Error('No hay sesión. Inicia sesión con Google.');
+  return {
+    'Authorization': `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+// --- Peticiones genéricas ---
+
+async function get(path: string): Promise<any> {
+  const headers = await authHeaders();
+  const res = await fetch(`${BACKEND_URL}${path}`, { headers });
+  const json = await res.json();
+  if (!res.ok) {
+    throw new Error(json.error ?? `Error del servidor: ${res.status}`);
+  }
+  return json;
+}
+
+async function post(path: string, body: object): Promise<any> {
+  const headers = await authHeaders();
+  const res = await fetch(`${BACKEND_URL}${path}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  const json = await res.json();
+  if (!res.ok) {
+    throw new Error(json.error ?? `Error del servidor: ${res.status}`);
+  }
+  return json;
+}
+
+// --- Endpoints de Sheets ---
 
 export async function leerProductos(): Promise<any[][]> {
-    return get('leerProductos');
+  const sid = await getSpreadsheetId();
+  const json = await get(`/api/sheets/productos?spreadsheet_id=${sid}`);
+  return json.values ?? [];
 }
 
 export async function leerUsuarios(): Promise<any[][]> {
-    return get('leerUsuarios');
+  const sid = await getSpreadsheetId();
+  const json = await get(`/api/sheets/usuarios?spreadsheet_id=${sid}`);
+  return json.values ?? [];
 }
 
 export async function leerIdsMovimientos(): Promise<string[]> {
-    const data = await get('leerIdsMovimientos');
-    return (data as any[][])
-        .map(row => (row[0] != null ? String(row[0]).trim() : ''))
-        .filter(id => id !== '');
+  const sid = await getSpreadsheetId();
+  const json = await get(`/api/sheets/movimientos/ids?spreadsheet_id=${sid}`);
+  const rows: any[][] = json.values ?? [];
+  return rows
+    .map(row => (row[0] != null ? String(row[0]).trim() : ''))
+    .filter(id => id !== '');
 }
 
 export async function appendMovimientos(rows: any[][]): Promise<void> {
-    await post({ action: 'appendMovimientos', rows });
+  const sid = await getSpreadsheetId();
+  await post('/api/sheets/movimientos', {
+    spreadsheet_id: sid,
+    rows,
+  });
 }
 
 export async function crearProducto(fila: Producto): Promise<void> {
-    await post({ action: 'crearProducto', fila });
+  const sid = await getSpreadsheetId();
+  await post('/api/sheets/productos', {
+    spreadsheet_id: sid,
+    fila: [
+      fila.id,
+      fila.nombre,
+      fila.precio,
+      '', // stock_actual (fórmula)
+      fila.stock_minimo,
+      fila.activo,
+    ],
+  });
 }
 
 export async function actualizarProducto(
-    producto_id: string,
-    columna: 'nombre' | 'precio' | 'stock_minimo' | 'activo',
-    valor: any
+  producto_id: string,
+  columna: 'nombre' | 'precio' | 'stock_minimo' | 'activo',
+  valor: any
 ): Promise<void> {
-    await post({ action: 'actualizarProducto', producto_id, columna, valor });
+  const sid = await getSpreadsheetId();
+  await post('/api/sheets/productos/actualizar', {
+    spreadsheet_id: sid,
+    producto_id,
+    columna,
+    valor,
+  });
 }

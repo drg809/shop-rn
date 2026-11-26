@@ -11,6 +11,8 @@ import {
     Snackbar,
     Dialog,
     Portal,
+    TextInput,
+    HelperText,
 } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
@@ -42,6 +44,8 @@ export default function AjustesScreen({ onVolver }: Props) {
     const [exito, setExito] = useState<string | null>(null);
     const [dialogoUsuario, setDialogoUsuario] = useState(false);
     const [dialogoRecarga, setDialogoRecarga] = useState(false);
+    const [spreadsheetId, setSpreadsheetId] = useState('');
+    const [spreadsheetUrl, setSpreadsheetUrl] = useState('');
     const { enCurso: recargando, ejecutar: ejecutarRecarga } = useAccionUnica();
 
     async function cargar() {
@@ -55,9 +59,11 @@ export default function AjustesScreen({ onVolver }: Props) {
             setPermitirSinStock(ps);
             const ult = await getMeta('ultima_sincronizacion');
             setUltimaSync(ult);
-
             const lista = await listarUsuarios();
             setUsuarios(lista.filter((x) => x.activo));
+            const sid = (await getMeta('spreadsheet_id')) ?? '';
+            setSpreadsheetId(sid);
+            setSpreadsheetUrl(sid ? `https://docs.google.com/spreadsheets/d/${sid}/edit` : '');
         } catch (e: any) {
             setError(e.message ?? 'Error al cargar ajustes');
         } finally {
@@ -100,6 +106,27 @@ export default function AjustesScreen({ onVolver }: Props) {
                 setError(e.message ?? 'Error al recargar');
             }
         });
+    }
+
+    function extraerSpreadsheetId(input: string): string {
+        const trimmed = input.trim();
+        if (!trimmed.includes('/') && !trimmed.startsWith('http')) {
+            return trimmed;
+        }
+        const match = trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/);
+        return match ? match[1] : trimmed;
+    }
+
+    async function guardarSpreadsheetId() {
+        const id = extraerSpreadsheetId(spreadsheetUrl);
+        if (!id) {
+            setError('El ID de la hoja no puede estar vacío');
+            return;
+        }
+        await setMeta('spreadsheet_id', id);
+        setSpreadsheetId(id);
+        setSpreadsheetUrl(`https://docs.google.com/spreadsheets/d/${id}/edit`);
+        setExito('ID de hoja guardado');
     }
 
     if (cargando) {
@@ -154,6 +181,42 @@ export default function AjustesScreen({ onVolver }: Props) {
                                 onValueChange={cambiarPermitirSinStock}
                             />
                         </View>
+                    </Card.Content>
+                </Card>
+
+                <Card style={commonStyles.card} mode="elevated">
+                    <Card.Content>
+                        <Text variant="titleMedium" style={styles.seccion}>
+                            Hoja de cálculo
+                        </Text>
+                        <TextInput
+                            label="ID de la hoja o URL completa"
+                            value={spreadsheetUrl}
+                            onChangeText={setSpreadsheetUrl}
+                            mode="outlined"
+                            style={{ marginBottom: 8, backgroundColor: '#FFFFFF' }}
+                            placeholder="https://docs.google.com/spreadsheets/d/..."
+                        />
+                        <HelperText type="info" visible>
+                            Pega la URL de tu hoja o solo el ID (la parte entre /d/ y /edit).
+                        </HelperText>
+                        <Button
+                            mode="contained"
+                            icon="content-save"
+                            onPress={guardarSpreadsheetId}
+                            style={{ marginTop: 8 }}
+                        >
+                            Guardar ID de hoja
+                        </Button>
+                        {spreadsheetId ? (
+                            <Text variant="bodySmall" style={[styles.ayuda, { marginTop: 8 }]}>
+                                ID actual: {spreadsheetId}
+                            </Text>
+                        ) : (
+                            <Text variant="bodySmall" style={[styles.ayuda, { marginTop: 8, color: colores.stockBajo }]}>
+                                No hay ID de hoja configurado. La app no podrá sincronizar.
+                            </Text>
+                        )}
                     </Card.Content>
                 </Card>
 
